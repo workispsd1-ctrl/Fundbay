@@ -4,13 +4,14 @@ import { Button, buttonVariants, Dialog, DialogContent, DialogDescription, Dialo
 import { CheckCircle2, CreditCard, Lock } from "lucide-react";
 import { q, supabase, money, units as fmtUnits, type Fund, type Order } from "../lib/api";
 import { ErrorNote } from "./layout";
+import { CardFields, cardError, DEFAULT_CARD, type CardDetails } from "./CardFields";
 
 type Step = "units" | "pay" | "done";
 
 export function OrderDialog({ fund, type, availableUnits, onClose }: { fund: Fund; type: "buy" | "sell"; availableUnits: number; onClose: () => void }) {
   const [step, setStep] = useState<Step>("units");
   const [qty, setQty] = useState("");
-  const [card, setCard] = useState({ name: "", card_number: "4242 4242 4242 4242", expiry: "12/30", cvv: "123" });
+  const [card, setCard] = useState<CardDetails>(DEFAULT_CARD);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [placed, setPlaced] = useState<Order | null>(null);
@@ -28,6 +29,7 @@ export function OrderDialog({ fund, type, availableUnits, onClose }: { fund: Fun
   }
 
   async function submit() {
+    if (isBuy && cardError(card)) return setError(cardError(card));
     setBusy(true);
     setError("");
     try {
@@ -103,24 +105,7 @@ export function OrderDialog({ fund, type, availableUnits, onClose }: { fund: Fun
               <div className="flex items-center gap-2 rounded-lg bg-info-subtle px-3 py-2 text-xs text-info-subtle-foreground">
                 <CreditCard className="size-4 shrink-0" /> Test mode: no real money moves. Cards ending in 0000 are declined.
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="cname">Name on card</Label>
-                <Input id="cname" value={card.name} onChange={(e) => setCard({ ...card, name: e.target.value })} placeholder="As printed on card" />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="cnum">Card number</Label>
-                <Input id="cnum" inputMode="numeric" className="tnum" value={card.card_number} onChange={(e) => setCard({ ...card, card_number: e.target.value.replace(/[^\d]/g, "").slice(0, 16).replace(/(\d{4})(?=\d)/g, "$1 ") })} />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="cexp">Expiry</Label>
-                  <Input id="cexp" placeholder="MM/YY" className="tnum" value={card.expiry} onChange={(e) => setCard({ ...card, expiry: e.target.value.slice(0, 5) })} />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="ccvv">CVV</Label>
-                  <Input id="ccvv" type="password" inputMode="numeric" className="tnum" value={card.cvv} onChange={(e) => setCard({ ...card, cvv: e.target.value.replace(/\D/g, "").slice(0, 3) })} />
-                </div>
-              </div>
+              <CardFields card={card} onChange={setCard} />
               <ErrorNote>{error}</ErrorNote>
             </div>
             <DialogFooter>

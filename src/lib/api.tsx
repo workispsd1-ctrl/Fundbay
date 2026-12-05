@@ -143,3 +143,45 @@ export const money = (v: number, dp = 2) =>
 export const crore = (v: number) => `${money(v, 0)} Cr`;
 export const dateTime = (s: string) =>
   new Date(s.length <= 10 ? `${s}T00:00:00` : s).toLocaleString(LOCALE, { dateStyle: "medium", ...(s.length > 10 ? { timeStyle: "short" } : {}) });
+
+export type IpoPhase = "upcoming" | "open" | "closed" | "allotted" | "listed";
+export interface Ipo {
+  id: number;
+  company: string;
+  symbol: string;
+  sector: string;
+  description: string;
+  price_low: number;
+  price_high: number;
+  lot_size: number;
+  max_lots: number;
+  retail_shares: number;
+  issue_size_cr: number;
+  open_date: string;
+  close_date: string;
+  allotment_date: string;
+  listing_date: string;
+  issue_price: number | null;
+  listing_price: number | null;
+  phase: IpoPhase;
+  applications: number;
+  lots_applied: number;
+  subscription: number;
+}
+export interface IpoApplication {
+  id: number;
+  ipo_id: number;
+  user_id: string;
+  lots: number;
+  bid_price: number;
+  cutoff: boolean;
+  amount_blocked: number;
+  card_last4: string | null;
+  mandate_ref: string;
+  status: "applied" | "cancelled" | "allotted" | "not_allotted";
+  allotted_shares: number;
+  amount_debited: number;
+  created_at: string;
+  ipos?: { company: string; symbol: string; issue_price: number | null; listing_price: number | null };
+  profiles?: { name: string; email: string };
+}

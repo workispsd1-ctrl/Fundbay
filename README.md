@@ -35,4 +35,11 @@ npm run build
 - Dummy gateway: any 16-digit card works; a card ending in `0000` is declined. Replace that block in `place_order()` with a real PSP webhook when going live.
 - New signups are auto-confirmed (demo). Turn `mailer_autoconfirm` off in Supabase Auth before production.
 
+## IPOs (`/ipos`, `/admin/ipos`)
+
+- Phase comes from dates + DB state: upcoming → open → closed → allotted → listed (`ipo_phase()`).
+- Investors bid via `apply_ipo()`: 1..max lots, price inside the band or cut-off (= band high), dummy UPI mandate (IDs starting `fail` are declined). One live application per investor; cancellable only while open.
+- Admin: `close_ipo_now()`, `allot_ipo(price)` (bids below price rejected; if oversubscribed, 1 lot per applicant by lottery, then leftovers pro rata), `list_ipo(listing_price)`.
+- Issue/listing price columns can only be set through those functions (column grants).
+
 Promote someone to admin: `update profiles set role = 'admin' where email = '…';`

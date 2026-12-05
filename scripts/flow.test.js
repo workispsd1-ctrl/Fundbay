@@ -45,8 +45,63 @@ test("buy → approve → holdings → redeem flow (live Supabase)", async () =>
     assert.equal((await order({ p_type: "sell", p_units: 60 })).error, null);
     assert.match((await order({ p_type: "sell", p_units: 60 })).error.message, /enough approved units/);
     assert.equal((await inv.rpc("available_units", { p_fund: fund.id })).data, 40);
+
+    const second = await order({ p_units: 10 });
+    assert.match((await inv.rpc("approve_orders", { p_ids: [second.data.id] })).error.message, /Not allowed/);
+    assert.equal((await adm.rpc("approve_orders", { p_ids: [second.data.id, buy.data.id] })).data, 1);
+    assert.equal((await inv.rpc("available_units", { p_fund: fund.id })).data, 50);
   } finally {
     await service.from("orders").delete().eq("user_id", uid);
+    await service.auth.admin.deleteUser(uid);
+  }
+});
+
+test("IPO bid → close → allotment → listing (live Supabase)", async () => {
+  const email = `ipotest+${Date.now()}@fundbay.local`;
+  const { data: created } = await service.auth.admin.createUser({ email, password: "flowtest123", email_confirm: true });
+  const uid = created.user.id;
+  const d = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const { data: ipo } = await service
+    .from("ipos")
+    .insert({ company: "Test Co", symbol: `T${Date.now() % 1e8}`, price_low: 100, price_high: 110, lot_size: 10, max_lots: 5, retail_shares: 20, open_date: d(0), close_date: d(2), allotment_date: d(3), listing_date: d(5) })
+    .select()
+    .single();
+  try {
+    const inv = client();
+    await inv.auth.signInWithPassword({ email, password: "flowtest123" });
+    const adm = client();
+    await adm.auth.signInWithPassword({ email: "admin@fundbay.local", password: "admin123" });
+    const apply = (args) => inv.rpc("apply_ipo", { p_ipo: ipo.id, p_lots: 3, p_bid: null, p_cutoff: true, p_card: "4242 4242 4242 4242", p_expiry: "12/30", p_cvv: "123", ...args });
+
+    assert.match((await apply({ p_lots: 6 })).error.message, /1 to 5 lots/);
+    assert.match((await apply({ p_cutoff: false, p_bid: 95 })).error.message, /price band/);
+    assert.match((await apply({ p_card: "4000000000000000" })).error.message, /declined/);
+    assert.match((await apply({ p_expiry: "01/20" })).error.message, /expired/);
+    const bid = await apply({});
+    assert.equal(bid.error, null);
+    assert.equal(bid.data.amount_blocked, 3300);
+    assert.equal(bid.data.card_last4, "4242");
+    assert.match((await apply({})).error.message, /already applied/);
+
+    assert.match((await inv.rpc("allot_ipo", { p_ipo: ipo.id, p_price: 110 })).error.message, /Not allowed/);
+    assert.match((await adm.rpc("allot_ipo", { p_ipo: ipo.id, p_price: 110 })).error.message, /after bidding closes/);
+    assert.equal((await adm.rpc("close_ipo_now", { p_ipo: ipo.id })).error, null);
+    assert.match((await inv.rpc("cancel_ipo_application", { p_app: bid.data.id })).error.message, /only be cancelled while/);
+    assert.ok((await inv.from("ipos").update({ issue_price: 100 }).eq("id", ipo.id)).error);
+
+    const res = await adm.rpc("allot_ipo", { p_ipo: ipo.id, p_price: 110 });
+    assert.equal(res.error, null);
+    assert.deepEqual(res.data, { applicants: 1, lots_available: 2, lots_applied: 3, allotted: 1 });
+    const { data: mine } = await inv.from("ipo_applications").select("*").eq("id", bid.data.id).single();
+    assert.equal(mine.status, "allotted");
+    assert.equal(mine.allotted_shares, 20);
+    assert.equal(Number(mine.amount_debited), 2200);
+
+    assert.equal((await adm.rpc("list_ipo", { p_ipo: ipo.id, p_price: 131 })).error, null);
+    const listed = (await client().rpc("ipo_list")).data.find((i) => i.id === ipo.id);
+    assert.equal(listed.phase, "listed");
+  } finally {
+    await service.from("ipos").delete().eq("id", ipo.id);
     await service.auth.admin.deleteUser(uid);
   }
 });

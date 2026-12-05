@@ -12,6 +12,9 @@ import FundDetailPage from "./pages/FundDetail";
 import AuthPage from "./pages/Auth";
 import PortfolioPage from "./pages/Portfolio";
 import OrdersPage from "./pages/Orders";
+import IposPage from "./pages/Ipos";
+import IpoDetailPage from "./pages/IpoDetail";
+import AdminIpos from "./pages/admin/Ipos";
 import AdminOverview from "./pages/admin/Overview";
 import AdminOrders from "./pages/admin/Orders";
 import AdminFunds from "./pages/admin/Funds";
@@ -45,6 +48,8 @@ createRoot(document.getElementById("root")!).render(
             <Route element={<PublicLayout />}>
               <Route index element={<FundsPage />} />
               <Route path="funds/:id" element={<FundDetailPage />} />
+              <Route path="ipos" element={<IposPage />} />
+              <Route path="ipos/:id" element={<IpoDetailPage />} />
               <Route path="login" element={<AuthPage mode="login" />} />
               <Route path="register" element={<AuthPage mode="register" />} />
               <Route path="portfolio" element={<RequireRole role="investor"><PortfolioPage /></RequireRole>} />
@@ -55,6 +60,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="orders" element={<AdminOrders />} />
               <Route path="funds" element={<AdminFunds />} />
               <Route path="investors" element={<AdminInvestors />} />
+              <Route path="ipos" element={<AdminIpos />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

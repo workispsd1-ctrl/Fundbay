@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router";
 import { buttonVariants, cn, Spinner } from "@wealthfolio/ui";
-import { ArrowUpRight, ClipboardCheck, Compass, Landmark, LayoutDashboard, ListOrdered, LogIn, LogOut, Users, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, ClipboardCheck, Compass, Rocket, Landmark, LayoutDashboard, ListOrdered, LogIn, LogOut, Users, type LucideIcon } from "lucide-react";
 import { q, supabase, useAuth, useQuery, type Role } from "../lib/api";
 
 export function Logo() {
@@ -79,16 +79,19 @@ export function PublicLayout() {
     user?.role === "investor"
       ? [
           { to: "/portfolio", label: "Dashboard", icon: LayoutDashboard },
-          { to: "/", label: "Explore", icon: Compass, end: true },
+          { to: "/", label: "Funds", icon: Compass, end: true },
+          { to: "/ipos", label: "IPOs", icon: Rocket },
           { to: "/orders", label: "Activity", icon: ListOrdered },
         ]
       : user?.role === "admin"
         ? [
-            { to: "/", label: "Explore", icon: Compass, end: true },
+            { to: "/", label: "Funds", icon: Compass, end: true },
+            { to: "/ipos", label: "IPOs", icon: Rocket },
             { to: "/admin", label: "Admin", icon: LayoutDashboard },
           ]
         : [
-            { to: "/", label: "Explore", icon: Compass, end: true },
+            { to: "/", label: "Funds", icon: Compass, end: true },
+            { to: "/ipos", label: "IPOs", icon: Rocket },
             { to: "/login", label: "Sign in", icon: LogIn },
           ];
   return (
@@ -123,6 +126,7 @@ export function AdminLayout() {
         { to: "/admin", label: "Overview", icon: LayoutDashboard, end: true },
         { to: "/admin/orders", label: "Approvals", icon: ClipboardCheck, badge: stats?.pending_orders },
         { to: "/admin/funds", label: "Funds", icon: Landmark },
+        { to: "/admin/ipos", label: "IPOs", icon: Rocket },
         { to: "/admin/investors", label: "Investors", icon: Users },
       ]}
       footer={
