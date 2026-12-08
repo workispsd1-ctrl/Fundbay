@@ -97,6 +97,8 @@ export default function AdminOrders() {
                   <TableCell>
                     <div className="max-w-56 truncate">{o.funds?.name}</div>
                     {o.payment_ref && <div className="text-xs text-muted-foreground">Paid · {o.payment_ref}</div>}
+                    {o.suitability === "above" && <span className="mt-1 inline-block rounded-full bg-warning-subtle px-2 py-0.5 text-2xs font-semibold text-warning-subtle-foreground">Above risk profile</span>}
+                    {o.suitability === "unassessed" && <span className="mt-1 inline-block rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground">No risk profile</span>}
                   </TableCell>
                   <TableCell className="tnum text-right">
                     {units(o.units)} <span className="text-muted-foreground">× {money(o.nav, 4)}</span>

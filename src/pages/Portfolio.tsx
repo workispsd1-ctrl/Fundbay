@@ -1,8 +1,9 @@
 import { Fragment, useMemo } from "react";
 import { Link } from "react-router";
-import { buttonVariants, GainAmount, GainPercent } from "@wealthfolio/ui";
+import { buttonVariants, cn, GainAmount, GainPercent } from "@wealthfolio/ui";
 import { Cell, ChartContainer, ChartTooltip, ChartTooltipContent, Pie, PieChart } from "@wealthfolio/ui/chart";
-import { ChevronRight, Plus } from "lucide-react";
+import { AlertTriangle, ChevronRight, Plus, ShieldCheck } from "lucide-react";
+import { loadRiskReport, PROFILE_TONE, type RiskReport } from "../lib/risk";
 import { CURRENCY, dateTime, money, q, supabase, units, useAuth, useQuery, type Holding, type Order } from "../lib/api";
 import { DashboardCard, FundAvatar, ItemSeparator, PerformanceCard, periodStats, usePeriod, type Point } from "../components/charts";
 import { Empty, ErrorNote, FullSpinner, Page, StatusBadge } from "../components/layout";
@@ -17,6 +18,7 @@ export default function PortfolioPage() {
     ]);
     return { holdings, orders };
   });
+  const risk = useQuery("risk-report", async () => ({ report: await loadRiskReport() }));
   const history = useQuery(`history:${period.from}`, () =>
     q<{ date: string; total_value: number; net_contribution: number }[]>(supabase.rpc("my_portfolio_history", { p_from: period.from })),
   );
@@ -80,6 +82,7 @@ export default function PortfolioPage() {
         </DashboardCard>
 
         <div className="space-y-8">
+          {risk.data && <RiskCard report={risk.data.report} />}
           <DashboardCard title="Allocation" meta="by category">
             {byCat.length ? (
               <div className="flex items-center gap-4">
@@ -130,5 +133,34 @@ export default function PortfolioPage() {
         </div>
       </div>
     </Page>
+  );
+}
+
+function RiskCard({ report }: { report: RiskReport | null }) {
+  if (!report) {
+    return (
+      <Link to="/risk-profile" className="flex items-center gap-3 rounded-(--card-radius) bg-primary/10 p-4 transition-colors hover:bg-primary/15">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><ShieldCheck className="size-5" /></span>
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-semibold">Find your risk profile</div>
+          <div className="text-xs text-muted-foreground">Two minutes. Get funds matched to you.</div>
+        </div>
+        <ChevronRight className="size-4 text-primary" />
+      </Link>
+    );
+  }
+  const above = report.holdings.filter((h) => h.above_profile).length;
+  return (
+    <DashboardCard title="Risk profile" action={<Link to="/risk-profile" className="text-xs font-medium text-primary">View</Link>}>
+      <div className="flex items-center justify-between gap-2">
+        <span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold", PROFILE_TONE[report.profile.name])}>{report.profile.name}</span>
+        <span className="tnum text-xs text-muted-foreground">score {report.assessment.score}/100</span>
+      </div>
+      {above > 0 ? (
+        <p className="mt-3 flex gap-1.5 text-xs text-warning"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" />{above} holding{above > 1 ? "s are" : " is"} riskier than your profile.</p>
+      ) : (
+        <p className="mt-3 text-xs text-muted-foreground">Funds up to {report.profile.max_risk} risk fit you.</p>
+      )}
+    </DashboardCard>
   );
 }

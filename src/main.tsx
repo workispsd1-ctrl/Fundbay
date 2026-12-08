@@ -12,6 +12,7 @@ import FundDetailPage from "./pages/FundDetail";
 import AuthPage from "./pages/Auth";
 import PortfolioPage from "./pages/Portfolio";
 import OrdersPage from "./pages/Orders";
+import RiskProfilePage from "./pages/RiskProfile";
 import IposPage from "./pages/Ipos";
 import IpoDetailPage from "./pages/IpoDetail";
 import AdminIpos from "./pages/admin/Ipos";
@@ -54,6 +55,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="register" element={<AuthPage mode="register" />} />
               <Route path="portfolio" element={<RequireRole role="investor"><PortfolioPage /></RequireRole>} />
               <Route path="orders" element={<RequireRole role="investor"><OrdersPage /></RequireRole>} />
+              <Route path="risk-profile" element={<RequireRole role="investor"><RiskProfilePage /></RequireRole>} />
             </Route>
             <Route path="admin" element={<RequireRole role="admin"><AdminLayout /></RequireRole>}>
               <Route index element={<AdminOverview />} />

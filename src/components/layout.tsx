@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router";
 import { buttonVariants, cn, Spinner } from "@wealthfolio/ui";
-import { ArrowUpRight, ClipboardCheck, Compass, Rocket, Landmark, LayoutDashboard, ListOrdered, LogIn, LogOut, Users, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, ClipboardCheck, Compass, Rocket, Landmark, LayoutDashboard, ListOrdered, LogIn, LogOut, ShieldCheck, Users, type LucideIcon } from "lucide-react";
 import { q, supabase, useAuth, useQuery, type Role } from "../lib/api";
 
 export function Logo() {
@@ -82,6 +82,7 @@ export function PublicLayout() {
           { to: "/", label: "Funds", icon: Compass, end: true },
           { to: "/ipos", label: "IPOs", icon: Rocket },
           { to: "/orders", label: "Activity", icon: ListOrdered },
+          { to: "/risk-profile", label: "Risk profile", icon: ShieldCheck },
         ]
       : user?.role === "admin"
         ? [

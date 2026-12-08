@@ -105,3 +105,66 @@ test("IPO bid → close → allotment → listing (live Supabase)", async () => 
     await service.auth.admin.deleteUser(uid);
   }
 });
+
+test("risk profile → recommendations → suitability flag (live Supabase)", async () => {
+  const email = `risktest+${Date.now()}@fundbay.local`;
+  const { data: created } = await service.auth.admin.createUser({ email, password: "flowtest123", email_confirm: true });
+  const uid = created.user.id;
+  try {
+    const inv = client();
+    await inv.auth.signInWithPassword({ email, password: "flowtest123" });
+    const adm = client();
+    await adm.auth.signInWithPassword({ email: "admin@fundbay.local", password: "admin123" });
+    const { data: funds } = await client().from("fund_list").select("*");
+    const veryHigh = funds.find((f) => f.risk === "Very High");
+    const liquid = funds.find((f) => f.risk === "Low to Moderate");
+    const card = { p_card: "4242424242424242", p_expiry: "12/30", p_cvv: "123" };
+    const buy = (fund) => inv.rpc("place_order", { p_fund: fund.id, p_type: "buy", p_units: Math.ceil(fund.min_investment / fund.nav) + 1, ...card });
+
+    assert.equal((await inv.rpc("my_risk_profile")).data, null);
+    assert.equal((await buy(veryHigh)).data.suitability, "unassessed");
+
+    const { data: questions } = await inv.from("risk_questions").select("*").order("ord");
+    assert.equal(questions.length, 9);
+    // Highest-points answer everywhere (age is ordered youngest first).
+    const top = Object.fromEntries(questions.map((q) => [q.id, q.id === "age" ? 0 : q.options.length - 1]));
+
+    assert.match((await inv.rpc("submit_risk_assessment", { p_answers: { age: 0 } })).error.message, /Please answer/);
+    assert.match((await inv.rpc("submit_risk_assessment", { p_answers: { ...top, goal: 99 } })).error.message, /Invalid answer/);
+    assert.ok((await inv.from("risk_assessments").insert({ user_id: uid, answers: {}, capacity: 100, willingness: 100, score: 100, profile: "Aggressive" })).error);
+    assert.match((await adm.rpc("submit_risk_assessment", { p_answers: top })).error.message, /Only investor/);
+
+    const aggressive = await inv.rpc("submit_risk_assessment", { p_answers: top });
+    assert.equal(aggressive.error, null);
+    assert.deepEqual([aggressive.data.capacity, aggressive.data.willingness, aggressive.data.score, aggressive.data.profile], [100, 100, 100, "Aggressive"]);
+    assert.equal((await buy(veryHigh)).data.suitability, "within");
+
+    // Same appetite, but the money is needed within a year: hard cap to Conservative.
+    const short = await inv.rpc("submit_risk_assessment", { p_answers: { ...top, horizon: 0 } });
+    assert.equal(short.data.profile, "Conservative");
+    assert.equal(short.data.capped_by, "horizon");
+    assert.ok(short.data.flags.some((f) => f.code === "short_horizon"));
+    assert.equal((await buy(veryHigh)).data.suitability, "above");
+    assert.equal((await buy(liquid)).data.suitability, "within");
+
+    const report = (await inv.rpc("my_risk_profile")).data;
+    assert.equal(report.profile.name, "Conservative");
+    assert.equal(report.history.length, 2);
+    assert.ok(report.recommendations.length > 0);
+    assert.ok(report.recommendations.every((r) => r.bucket === "Debt" && ["Low", "Low to Moderate", "Moderate"].includes(r.risk)));
+
+    // Willingness far above capacity: profile follows capacity, with a flag.
+    const mismatch = await inv.rpc("submit_risk_assessment", { p_answers: { ...top, age: 4, income: 0, emergency: 0, share: 0, horizon: 2 } });
+    assert.ok(mismatch.data.flags.some((f) => f.code === "appetite_above_capacity"));
+    assert.ok(mismatch.data.score < 50);
+
+    assert.match((await inv.rpc("admin_risk_report", { p_user: uid })).error.message, /Not allowed/);
+    assert.equal((await adm.rpc("admin_risk_report", { p_user: uid })).data.history.length, 3);
+    const row = (await adm.rpc("admin_investors")).data.find((u) => u.id === uid);
+    assert.equal(row.risk_profile, mismatch.data.profile);
+    assert.equal(row.above_profile_orders, 1);
+  } finally {
+    await service.from("orders").delete().eq("user_id", uid);
+    await service.auth.admin.deleteUser(uid);
+  }
+});

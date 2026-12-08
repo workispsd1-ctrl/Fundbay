@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { Button, buttonVariants, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Label } from "@wealthfolio/ui";
-import { CheckCircle2, CreditCard, Lock } from "lucide-react";
-import { q, supabase, money, units as fmtUnits, type Fund, type Order } from "../lib/api";
+import { AlertTriangle, CheckCircle2, CreditCard, Lock, ShieldCheck } from "lucide-react";
+import { q, supabase, money, units as fmtUnits, useQuery, type Fund, type Order } from "../lib/api";
+import { loadRiskReport, riskRank } from "../lib/risk";
 import { ErrorNote } from "./layout";
 import { CardFields, cardError, DEFAULT_CARD, type CardDetails } from "./CardFields";
 
@@ -15,6 +16,10 @@ export function OrderDialog({ fund, type, availableUnits, onClose }: { fund: Fun
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [placed, setPlaced] = useState<Order | null>(null);
+  const [ackRisk, setAckRisk] = useState(false);
+  const risk = useQuery(type === "buy" ? "risk-report" : null, async () => ({ report: await loadRiskReport() }));
+  const profile = risk.data?.report?.profile;
+  const aboveProfile = !!profile && riskRank(fund.risk) > profile.max_rank;
 
   const n = Number(qty);
   const amount = Number.isFinite(n) ? Math.round(n * fund.nav * 100) / 100 : 0;
@@ -25,6 +30,7 @@ export function OrderDialog({ fund, type, availableUnits, onClose }: { fund: Fun
     if (!/^\d+(\.\d{1,3})?$/.test(qty)) return "Units can have at most 3 decimal places";
     if (isBuy && amount < fund.min_investment) return `Minimum investment is ${money(fund.min_investment, 0)} (${fmtUnits(Math.ceil((fund.min_investment / fund.nav) * 1000) / 1000)} units)`;
     if (!isBuy && n > availableUnits) return `You can redeem up to ${fmtUnits(availableUnits)} units`;
+    if (isBuy && aboveProfile && !ackRisk) return "Please confirm you understand this fund is riskier than your profile";
     return "";
   }
 
@@ -79,6 +85,7 @@ export function OrderDialog({ fund, type, availableUnits, onClose }: { fund: Fun
                 <span className="text-sm text-muted-foreground">{isBuy ? "Amount payable" : "Estimated redemption value"}</span>
                 <span className="tnum text-2xl font-semibold">{money(amount)}</span>
               </div>
+              {isBuy && risk.data && <Suitability fundRisk={fund.risk} profile={profile} above={aboveProfile} ack={ackRisk} onAck={setAckRisk} />}
               <p className="text-xs text-muted-foreground">
                 {isBuy
                   ? `Min. investment ${money(fund.min_investment, 0)}. Units are allotted once our team approves the order.`
@@ -147,3 +154,31 @@ const Row = ({ k, v }: { k: string; v: string }) => (
     <dd className="tnum font-medium">{v}</dd>
   </div>
 );
+
+function Suitability({ fundRisk, profile, above, ack, onAck }: { fundRisk: string; profile?: { name: string; max_risk: string }; above: boolean; ack: boolean; onAck: (v: boolean) => void }) {
+  if (!profile) {
+    return (
+      <div className="flex gap-2 rounded-lg bg-info-subtle px-3 py-2 text-xs text-info-subtle-foreground">
+        <ShieldCheck className="mt-0.5 size-3.5 shrink-0" />
+        <span>You haven't taken the risk assessment yet. <Link to="/risk-profile" className="font-semibold underline">Find your profile</Link> to see which funds suit you.</span>
+      </div>
+    );
+  }
+  if (!above) {
+    return (
+      <div className="flex gap-2 rounded-lg bg-success-subtle px-3 py-2 text-xs text-success-subtle-foreground">
+        <ShieldCheck className="mt-0.5 size-3.5 shrink-0" /> Fits your {profile.name} profile.
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-lg bg-warning-subtle px-3 py-2.5 text-xs text-warning-subtle-foreground">
+      <div className="flex gap-2 font-semibold"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" /> Riskier than your profile</div>
+      <p className="mt-1">This fund is rated {fundRisk} risk. Your {profile.name} profile suits funds up to {profile.max_risk} risk. The order will be flagged for review.</p>
+      <label className="mt-2 flex cursor-pointer items-start gap-2 font-medium">
+        <input type="checkbox" className="mt-0.5" checked={ack} onChange={(e) => onAck(e.target.checked)} />
+        I understand and want to go ahead
+      </label>
+    </div>
+  );
+}

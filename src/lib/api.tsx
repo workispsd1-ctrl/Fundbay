@@ -44,6 +44,7 @@ export interface Order {
   payment_ref: string | null;
   status: "pending" | "approved" | "rejected";
   admin_note: string | null;
+  suitability: "within" | "above" | "unassessed" | null;
   created_at: string;
   decided_at: string | null;
   funds?: { name: string; category?: string };
