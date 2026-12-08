@@ -9,7 +9,6 @@
     "test": "node --env-file=.env.local --test scripts/flow.test.js"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.18.0",
     "@supabase/supabase-js": "^2.120.0",
     "@wealthfolio/ui": "^3.13.1",
     "i18next": "^26.7.2",

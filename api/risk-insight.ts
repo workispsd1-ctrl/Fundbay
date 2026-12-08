@@ -1,11 +1,12 @@
 // Vercel function: POST /api/risk-insight
-// Writes a plain-English explanation of the signed-in investor's risk report with Claude.
-// The rating itself is computed in Postgres (submit_risk_assessment); Claude only explains it
+// Writes a plain-English explanation of the signed-in investor's risk report with an LLM (OpenAI).
+// The rating itself is computed in Postgres (submit_risk_assessment); the model only explains it
 // and may only mention funds from the report's own recommendation list.
-// Needs ANTHROPIC_API_KEY on Vercel. Without it the endpoint returns 503 and the page shows
+// Needs OPENAI_API_KEY on Vercel. Without it the endpoint returns 503 and the page shows
 // its built-in rules-based summary instead.
-import Anthropic from "@anthropic-ai/sdk";
 import { createClient } from "@supabase/supabase-js";
+
+const MODEL = process.env.OPENAI_MODEL || "gpt-4o-mini";
 
 const SYSTEM = `You explain an investor's risk assessment result on a mutual fund platform.
 You get a JSON report: the profile (score 0-100, capacity = ability to absorb losses, willingness = comfort with losses), flags, current holdings and the funds the platform's rules recommend.
@@ -20,7 +21,8 @@ Speak to the investor as "you". Be specific and calm. Never promise returns, nev
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 export async function POST(req: Request) {
-  if (!process.env.ANTHROPIC_API_KEY) return json({ error: "AI summary is not configured" }, 503);
+  const key = process.env.OPENAI_API_KEY;
+  if (!key) return json({ error: "AI summary is not configured" }, 503);
   const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (!token) return json({ error: "Please sign in" }, 401);
 
@@ -32,24 +34,23 @@ export async function POST(req: Request) {
   if (error) return json({ error: error.message }, 401);
   if (!report) return json({ error: "Take the risk assessment first" }, 404);
 
-  const client = new Anthropic();
-  try {
-    const response = await client.beta.messages.create({
-      model: "claude-opus-5-5",
-      max_tokens: 2000,
-      output_config: { effort: "low" },
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      system: SYSTEM,
-      messages: [{ role: "user", content: JSON.stringify(report) }],
-    });
-    if (response.stop_reason === "refusal") return json({ error: "AI summary unavailable" }, 502);
-    const text = response.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("").trim();
-    if (!text) return json({ error: "AI summary unavailable" }, 502);
-    return json({ text, model: response.model, assessment_id: report.assessment?.id });
-  } catch (e) {
-    if (e instanceof Anthropic.RateLimitError) return json({ error: "AI is busy, try again shortly" }, 429);
-    if (e instanceof Anthropic.APIError) return json({ error: `AI error ${e.status}` }, 502);
-    throw e;
-  }
+  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: MODEL,
+      max_tokens: 600,
+      temperature: 0.3,
+      messages: [
+        { role: "system", content: SYSTEM },
+        { role: "user", content: JSON.stringify(report) },
+      ],
+    }),
+  });
+  if (res.status === 429) return json({ error: "AI is busy, try again shortly" }, 429);
+  if (!res.ok) return json({ error: `AI error ${res.status}` }, 502);
+  const body = (await res.json()) as { choices?: { message?: { content?: string } }[]; model?: string };
+  const text = body.choices?.[0]?.message?.content?.trim();
+  if (!text) return json({ error: "AI summary unavailable" }, 502);
+  return json({ text, model: body.model, assessment_id: report.assessment?.id });
 }
