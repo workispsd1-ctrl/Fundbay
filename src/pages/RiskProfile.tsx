@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { Button, cn, Skeleton } from "@wealthfolio/ui";
 import { AlertTriangle, ArrowLeft, ChevronRight, RotateCcw, ShieldCheck, Sparkles } from "lucide-react";
 import { dateTime, money, q, supabase, useQuery } from "../lib/api";
-import { BUCKETS, currentAllocation, fetchRiskInsight, loadRiskReport, PROFILE_TONE, PROFILES, rulesSummary, type RiskQuestion, type RiskReport } from "../lib/risk";
+import { answerBreakdown, BUCKETS, combineRule, currentAllocation, fetchRiskInsight, loadRiskReport, PROFILE_TONE, PROFILES, rulesSummary, SHOW_AI_SUMMARY, type RiskQuestion, type RiskReport } from "../lib/risk";
 import { DashboardCard, FundAvatar, ItemSeparator } from "../components/charts";
 import { ErrorNote, FullSpinner, Page, ReturnText, RiskBadge } from "../components/layout";
 import { cagr } from "./Funds";
@@ -129,7 +129,10 @@ function Questionnaire({ onDone, onCancel }: { onDone: () => void; onCancel?: ()
 function Result({ report, onRetake }: { report: RiskReport; onRetake: () => void }) {
   const a = report.assessment;
   const p = report.profile;
-  const ai = useQuery(`risk-insight:${a.id}`, async () => ({ text: await fetchRiskInsight() }));
+  const ai = useQuery(SHOW_AI_SUMMARY ? `risk-insight:${a.id}` : null, async () => ({ text: await fetchRiskInsight() }));
+  const { data: questions } = useQuery("risk-questions", () => q<RiskQuestion[]>(supabase.from("risk_questions").select("*").order("ord")));
+  const answers = questions ? answerBreakdown(a, questions) : [];
+  const unanswered = (questions ?? []).filter((qn) => qn.active && a.answers[qn.id] == null);
   const cur = currentAllocation(report);
   const above = report.holdings.filter((h) => h.above_profile);
 
@@ -146,19 +149,30 @@ function Result({ report, onRetake }: { report: RiskReport; onRetake: () => void
           <Button variant="outline" onClick={onRetake}><RotateCcw className="size-4" /> Retake</Button>
         </div>
         <Scale ord={p.ord} score={a.score} />
+        {unanswered.length > 0 && (
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-info-subtle px-4 py-3 text-sm text-info-subtle-foreground">
+            <span>
+              The questionnaire has been updated with {unanswered.length} new {unanswered.length === 1 ? "question" : "questions"}. Retake it so your profile
+              reflects your full situation.
+            </span>
+            <Button size="sm" onClick={onRetake}><RotateCcw className="size-4" /> Retake now</Button>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(18rem,2fr)]">
         <DashboardCard
           title="What this means for you"
           action={
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
-              <Sparkles className="size-3.5" />
-              {!ai.data ? "Writing…" : ai.data.text ? "AI summary" : "Summary"}
-            </span>
+            SHOW_AI_SUMMARY && (
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
+                <Sparkles className="size-3.5" />
+                {!ai.data ? "Writing…" : ai.data.text ? "AI summary" : "Summary"}
+              </span>
+            )
           }
         >
-          <Insight text={ai.data ? ai.data.text : undefined} report={report} />
+          <Insight text={!questions ? undefined : SHOW_AI_SUMMARY ? (ai.data ? ai.data.text : undefined) : null} report={report} questions={questions ?? []} />
         </DashboardCard>
 
         <DashboardCard title="How your score was built">
@@ -166,7 +180,7 @@ function Result({ report, onRetake }: { report: RiskReport; onRetake: () => void
             <Bar label="Ability to absorb losses" hint="Age, time horizon, income, savings" value={a.capacity} />
             <Bar label="Comfort with ups and downs" hint="Reactions, goals, experience" value={a.willingness} />
             <div className="border-t pt-3 text-xs text-muted-foreground">
-              The lower of the two leads. Overall score <span className="tnum font-semibold text-foreground">{a.score}</span> of 100.
+              {combineRule(a.scoring)} Overall score <span className="tnum font-semibold text-foreground">{a.score}</span> of 100.
             </div>
             {a.flags.map((f) => (
               <div key={f.code} className="flex gap-2 rounded-lg bg-warning-subtle px-3 py-2 text-xs text-warning-subtle-foreground">
@@ -232,6 +246,33 @@ function Result({ report, onRetake }: { report: RiskReport; onRetake: () => void
         </DashboardCard>
       </div>
 
+      {answers.length > 0 && (
+        <DashboardCard title="Your answers" padded={false}>
+          {(["capacity", "willingness"] as const).map((dim) => (
+            <div key={dim}>
+              <div className="px-4 pt-3 pb-1 text-2xs font-semibold tracking-[0.1em] text-muted-foreground uppercase">
+                {dim === "capacity" ? "Your finances" : "Your attitude to risk"} · {dim === "capacity" ? a.capacity : a.willingness} of 100
+              </div>
+              {answers.filter((r) => r.dimension === dim).map((r) => (
+                <div key={r.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-2.5 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_8rem]">
+                  <span className="text-muted-foreground">{r.prompt}</span>
+                  <span className="font-medium sm:order-none">{r.answer}</span>
+                  <span className="col-span-2 flex items-center gap-2 sm:col-span-1">
+                    <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+                      <span className="block h-full rounded-full bg-primary" style={{ width: `${r.max ? (r.points / r.max) * 100 : 0}%` }} />
+                    </span>
+                    <span className="tnum w-12 text-right text-xs text-muted-foreground" title={r.weight !== 1 ? `Counts ×${r.weight}` : undefined}>
+                      {r.points}/{r.max}{r.weight !== 1 && ` ×${r.weight}`}
+                    </span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          ))}
+          <p className="border-t px-4 py-3 text-xs text-muted-foreground">More points means more room for risk. ×2 marks a question that counts double.</p>
+        </DashboardCard>
+      )}
+
       {report.history.length > 1 && (
         <DashboardCard title="Past assessments" padded={false}>
           {report.history.map((h, i) => (
@@ -239,19 +280,23 @@ function Result({ report, onRetake }: { report: RiskReport; onRetake: () => void
               {i > 0 && <ItemSeparator />}
               <div className="flex items-center justify-between px-4 py-2.5 text-sm">
                 <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", PROFILE_TONE[h.profile])}>{h.profile}</span>
-                <span className="tnum text-xs text-muted-foreground">score {h.score} · {dateTime(h.created_at)}</span>
+                <span className="tnum text-xs text-muted-foreground">{h.source === "rescore" && "Updated scoring · "}score {h.score} · {dateTime(h.created_at)}</span>
               </div>
             </Fragment>
           ))}
         </DashboardCard>
       )}
-      <p className="text-xs text-muted-foreground">Ratings come from fixed, auditable rules. The written summary is generated by AI from your result and does not change it.</p>
+      <p className="text-xs text-muted-foreground">
+        {SHOW_AI_SUMMARY
+          ? "Ratings come from fixed, auditable rules. The written summary is generated by AI from your result and does not change it."
+          : "Your profile and this summary come only from your answers, scored with fixed, auditable rules."}
+      </p>
     </Page>
   );
 }
 
 /** text: undefined while loading, null when AI is unavailable (falls back to the rules summary). */
-function Insight({ text, report }: { text: string | null | undefined; report: RiskReport }) {
+function Insight({ text, report, questions }: { text: string | null | undefined; report: RiskReport; questions: RiskQuestion[] }) {
   if (text === undefined) {
     return (
       <div className="space-y-2">
@@ -263,7 +308,7 @@ function Insight({ text, report }: { text: string | null | undefined; report: Ri
       </div>
     );
   }
-  const body = text ?? rulesSummary(report);
+  const body = text ?? rulesSummary(report, questions);
   return (
     <div className="space-y-3 text-sm leading-relaxed">
       {body.split(/\n\s*\n/).map((para, i) => <p key={i}>{para}</p>)}

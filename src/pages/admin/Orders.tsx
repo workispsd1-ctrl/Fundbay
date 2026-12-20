@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AnimatedToggleGroup, Button, cn, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Label, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea } from "@wealthfolio/ui";
+import { AnimatedToggleGroup, Button, cn, Dialog, Input, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Label, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea } from "@wealthfolio/ui";
 import { Check, CheckCheck, Download, X } from "lucide-react";
 import { dateTime, money, q, supabase, units, useQuery, type Order } from "../../lib/api";
 import { Empty, ErrorNote, FullSpinner, PageHeader, StatusBadge, Page } from "../../components/layout";
@@ -179,19 +179,55 @@ function downloadCsv(orders: Order[], name: string) {
   URL.revokeObjectURL(a.href);
 }
 
+type DateRange = "all" | "today" | "yesterday" | "custom";
+const RANGE_LABEL: Record<DateRange, string> = { all: "All", today: "Today", yesterday: "Yesterday", custom: "Custom date" };
+const pad = (n: number) => String(n).padStart(2, "0");
+/** Calendar day in the admin's local time, as yyyy-mm-dd (same format as <input type="date">). */
+const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const fmtDay = (k: string) => new Date(`${k}T00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+function rangeLabel(r: DateRange, from: string, to: string) {
+  if (r === "today") return "today";
+  if (r === "yesterday") return "yesterday";
+  if (from && to) return from === to ? fmtDay(from) : `${fmtDay(from)} to ${fmtDay(to)}`;
+  if (from) return `${fmtDay(from)} onwards`;
+  if (to) return `up to ${fmtDay(to)}`;
+  return "any date";
+}
+
 function ApproveAllDialog({ orders, onClose, onDone }: { orders: Order[]; onClose: () => void; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState<number | null>(null);
-  const buys = orders.filter((o) => o.type === "buy");
-  const sells = orders.filter((o) => o.type === "sell");
+  const [sort, setSort] = useState<"oldest" | "newest">("oldest");
+  const [range, setRange] = useState<DateRange>("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [approved, setApproved] = useState<Order[] | null>(null);
+  const today = dayKey(new Date());
+  const yesterday = dayKey(new Date(Date.now() - 86_400_000));
+  const inRange = (o: Order) => {
+    const day = dayKey(new Date(o.created_at));
+    if (range === "today") return day === today;
+    if (range === "yesterday") return day === yesterday;
+    if (range === "custom") return (!from || day >= from) && (!to || day <= to);
+    return true;
+  };
+  const sorted = [...(approved ?? orders.filter(inRange))].sort((a, b) => {
+    const d = new Date(a.created_at).getTime() - new Date(b.created_at).getTime() || a.id - b.id;
+    return sort === "oldest" ? d : -d;
+  });
+  const countFor = (r: DateRange) => (r === "today" ? orders.filter((o) => dayKey(new Date(o.created_at)) === today).length : r === "yesterday" ? orders.filter((o) => dayKey(new Date(o.created_at)) === yesterday).length : null);
+  const buys = sorted.filter((o) => o.type === "buy");
+  const sells = sorted.filter((o) => o.type === "sell");
   const sum = (l: Order[]) => l.reduce((t, o) => t + o.amount, 0);
 
   async function approveAll() {
     setBusy(true);
     setError("");
     try {
-      setDone(await q<number>(supabase.rpc("approve_orders", { p_ids: orders.map((o) => o.id) })));
+      const list = sorted;
+      setDone(await q<number>(supabase.rpc("approve_orders", { p_ids: list.map((o) => o.id) })));
+      setApproved(list);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -203,15 +239,67 @@ function ApproveAllDialog({ orders, onClose, onDone }: { orders: Order[]; onClos
     <Dialog open onOpenChange={(o) => !o && (done != null ? onDone() : onClose())}>
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{done != null ? `${done} ${done === 1 ? "order" : "orders"} approved` : `Approve all ${orders.length} pending ${orders.length === 1 ? "order" : "orders"}?`}</DialogTitle>
+          <DialogTitle>{done != null ? `${done} ${done === 1 ? "order" : "orders"} approved` : range === "all" ? `Approve all ${sorted.length} pending ${sorted.length === 1 ? "order" : "orders"}?` : `Approve ${sorted.length} pending ${sorted.length === 1 ? "order" : "orders"} from ${rangeLabel(range, from, to)}?`}</DialogTitle>
           <DialogDescription>
             {done != null
               ? "Units are allotted and investors' portfolios are updated."
-              : `${buys.length} ${buys.length === 1 ? "purchase" : "purchases"} (${money(sum(buys))}) and ${sells.length} ${sells.length === 1 ? "redemption" : "redemptions"} (${money(sum(sells))}).`}
+              : !sorted.length
+                ? `No pending orders from ${rangeLabel(range, from, to)}. ${orders.length} pending in total.`
+                : `${buys.length} ${buys.length === 1 ? "purchase" : "purchases"} (${money(sum(buys))}) and ${sells.length} ${sells.length === 1 ? "redemption" : "redemptions"} (${money(sum(sells))}).`}
           </DialogDescription>
         </DialogHeader>
+        {done == null && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Date placed">
+                {(["all", "today", "yesterday", "custom"] as const).map((r) => {
+                  const n = r === "all" ? orders.length : countFor(r);
+                  return (
+                    <button
+                      key={r}
+                      type="button"
+                      aria-pressed={range === r}
+                      onClick={() => setRange(r)}
+                      className={cn(
+                        "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                        range === r ? "border-primary bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                      )}
+                    >
+                      {RANGE_LABEL[r]}
+                      {n != null && <span className="tnum ml-1 opacity-70">{n}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+              <AnimatedToggleGroup
+                size="sm"
+                items={[
+                  { value: "oldest", label: "Oldest first" },
+                  { value: "newest", label: "Newest first" },
+                ]}
+                value={sort}
+                onValueChange={setSort}
+                aria-label="Sort by date"
+              />
+            </div>
+            {range === "custom" && (
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="space-y-1">
+                  <Label htmlFor="from" className="text-xs">From</Label>
+                  <Input id="from" type="date" className="h-8 w-40" value={from} max={to || today} onChange={(e) => setFrom(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="to" className="text-xs">To</Label>
+                  <Input id="to" type="date" className="h-8 w-40" value={to} min={from || undefined} max={today} onChange={(e) => setTo(e.target.value)} />
+                </div>
+                {(from || to) && <Button size="sm" variant="ghost" onClick={() => { setFrom(""); setTo(""); }}>Clear dates</Button>}
+              </div>
+            )}
+          </div>
+        )}
         <div className="max-h-[50vh] overflow-y-auto rounded-xl bg-muted/50">
-          {orders.map((o, i) => (
+          {!sorted.length && <div className="px-4 py-8 text-center text-sm text-muted-foreground">No pending orders for {rangeLabel(range, from, to)}.</div>}
+          {sorted.map((o, i) => (
             <div key={o.id} className={cn("flex items-center gap-3 px-4 py-2.5 text-sm", i > 0 && "border-t border-border/70")}>
               <span className={cn("rounded px-1.5 py-0.5 text-2xs font-semibold uppercase", o.type === "buy" ? "bg-info-subtle text-info-subtle-foreground" : "bg-warning-subtle text-warning-subtle-foreground")}>
                 {o.type === "buy" ? "Buy" : "Redeem"}
@@ -227,7 +315,7 @@ function ApproveAllDialog({ orders, onClose, onDone }: { orders: Order[]; onClos
         </div>
         <ErrorNote>{error}</ErrorNote>
         <DialogFooter className="sm:justify-between">
-          <Button variant="ghost" onClick={() => downloadCsv(orders, "pending-orders")}>
+          <Button variant="ghost" disabled={!sorted.length} onClick={() => downloadCsv(sorted, "pending-orders")}>
             <Download className="size-4" /> Download list
           </Button>
           {done != null ? (
@@ -235,8 +323,8 @@ function ApproveAllDialog({ orders, onClose, onDone }: { orders: Order[]; onClos
           ) : (
             <div className="flex gap-2">
               <Button variant="outline" onClick={onClose} disabled={busy}>Not now</Button>
-              <Button onClick={approveAll} disabled={busy}>
-                <CheckCheck className="size-4" /> {busy ? "Approving…" : `Approve all (${orders.length})`}
+              <Button onClick={approveAll} disabled={busy || !sorted.length}>
+                <CheckCheck className="size-4" /> {busy ? "Approving…" : range === "all" ? `Approve all (${sorted.length})` : `Approve ${sorted.length}`}
               </Button>
             </div>
           )}

@@ -43,3 +43,19 @@ npm run build
 - Issue/listing price columns can only be set through those functions (column grants).
 
 Promote someone to admin: `update profiles set role = 'admin' where email = '…';`
+
+## Risk scoring (`/admin/risk-scoring`)
+
+- Each question has a **weight** (0–10, default 1). A question's share of its factor is weight × its highest answer's points. Weight 0 still asks the question; its caps (e.g. short horizon) and flags still apply.
+- Each answer's **points** (0–10) are editable. Labels, caps and flags are not.
+- **How the two factors combine** (`risk_settings`): *weaker factor leads* (default: weaker + 25% of the gap) or a *weighted average* (e.g. 60% capacity / 40% attitude).
+- **Review & save** re-scores every investor's last answers with the draft (`admin_preview_risk_scoring`) and lists whose profile would change. Saving (`admin_save_risk_scoring`) can also re-score them now: that adds an assessment with `source = 'rescore'`; otherwise new weights apply to new assessments only.
+- Every assessment stores the weights it was scored with in `risk_assessments.scoring`.
+- Adding a question never changes an existing investor's result. Investors who haven't answered every active question are skipped by re-scoring and keep their last assessment (and the weights recorded on it) until they retake; their risk page asks them to.
+
+## KYC (`/kyc`, `/admin/kyc`)
+
+- Sign-up is two steps: create a login, then submit KYC (details + PAN card, address proof and photo, stored in the private `kyc` bucket under the user's own folder).
+- Until an admin approves, an investor who signs in only sees their KYC status (form, pending or rejected with the reason). Orders, IPO bids and risk assessments are refused in the database (`require_kyc` trigger), not just hidden in the app.
+- Admin `/admin/kyc`: pending queue, details and documents, **Download profile** (PDF of the details with the photo, PAN card and address proof), approve, or reject with a reason; a rejected investor corrects and resubmits. Every submission is kept in `kyc_submissions`.
+- Accounts that existed before KYC was added are marked approved (`kyc_note` says so).

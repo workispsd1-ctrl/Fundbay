@@ -12,7 +12,12 @@ export interface User {
   name: string;
   email: string;
   role: Role;
+  kyc_status: KycStatus;
+  kyc_note: string | null;
 }
+export type KycStatus = "not_submitted" | "pending" | "approved" | "rejected";
+/** Investors can only use their account once KYC is approved. Admins are never gated. */
+export const kycCleared = (u: User) => u.role !== "investor" || u.kyc_status === "approved";
 export interface Fund {
   id: number;
   name: string;
@@ -99,11 +104,13 @@ interface AuthState {
   login: (email: string, password: string) => Promise<User>;
   register: (name: string, email: string, password: string) => Promise<User>;
   logout: () => void;
+  /** Re-read the signed-in user's profile (e.g. after submitting KYC). */
+  refresh: () => Promise<User | null>;
 }
 const AuthContext = createContext<AuthState>(null!);
 export const useAuth = () => useContext(AuthContext);
 
-const loadProfile = (id: string) => q<User>(supabase.from("profiles").select("id, name, email, role").eq("id", id).single());
+const loadProfile = (id: string) => q<User>(supabase.from("profiles").select("id, name, email, role, kyc_status, kyc_note").eq("id", id).single());
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -130,6 +137,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     ready,
     login: async (email, password) => signedIn(await supabase.auth.signInWithPassword({ email, password })),
     register: async (name, email, password) => signedIn(await supabase.auth.signUp({ email, password, options: { data: { name } } })),
+    refresh: async () => {
+      const { data } = await supabase.auth.getSession();
+      const u = data.session ? await loadProfile(data.session.user.id).catch(() => null) : null;
+      setUser(u);
+      return u;
+    },
     logout: () => {
       supabase.auth.signOut();
       setUser(null);

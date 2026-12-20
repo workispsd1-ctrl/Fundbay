@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import { Button, Card, CardContent, Input, Label } from "@wealthfolio/ui";
-import { useAuth } from "../lib/api";
+import { kycCleared, useAuth, type User } from "../lib/api";
 import { ErrorNote } from "../components/layout";
 
 export default function AuthPage({ mode }: { mode: "login" | "register" }) {
@@ -14,7 +14,8 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
   const isLogin = mode === "login";
   const next = params.get("next");
 
-  if (user) return <Navigate to={user.role === "admin" ? "/admin" : next || "/portfolio"} replace />;
+  const home = (u: User) => (u.role === "admin" ? "/admin" : !kycCleared(u) ? "/kyc" : next || "/portfolio");
+  if (user) return <Navigate to={home(user)} replace />;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -22,7 +23,7 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
     setError("");
     try {
       const u = isLogin ? await login(form.email, form.password) : await register(form.name, form.email, form.password);
-      navigate(u.role === "admin" ? "/admin" : next || "/portfolio", { replace: true });
+      navigate(home(u), { replace: true });
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -36,7 +37,7 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
     <div className="mx-auto max-w-sm px-4 py-12">
       <div className="mb-6 text-center">
         <h1 className="text-2xl font-semibold tracking-tight">{isLogin ? "Welcome back" : "Open your account"}</h1>
-        <p className="mt-1 text-sm text-muted-foreground">{isLogin ? "Sign in to manage your investments." : "Start investing in mutual funds in minutes."}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{isLogin ? "Sign in to manage your investments." : "Step 1 of 2: create your login. Next you'll complete KYC."}</p>
       </div>
       <Card className="p-2">
         <CardContent className="pt-6">
@@ -56,7 +57,7 @@ export default function AuthPage({ mode }: { mode: "login" | "register" }) {
               <Input id="password" type="password" required minLength={8} autoComplete={isLogin ? "current-password" : "new-password"} value={form.password} onChange={set("password")} />
             </div>
             <ErrorNote>{error}</ErrorNote>
-            <Button type="submit" className="w-full" disabled={busy}>{busy ? "Please wait…" : isLogin ? "Sign in" : "Create account"}</Button>
+            <Button type="submit" className="w-full" disabled={busy}>{busy ? "Please wait…" : isLogin ? "Sign in" : "Continue to KYC"}</Button>
           </form>
         </CardContent>
       </Card>

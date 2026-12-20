@@ -12,6 +12,7 @@
     "@supabase/supabase-js": "^2.120.0",
     "@wealthfolio/ui": "^3.13.1",
     "i18next": "^26.7.2",
+    "jspdf": "^3.0.4",
     "lucide-react": "^1.87.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router";
 import { buttonVariants, cn, Spinner } from "@wealthfolio/ui";
-import { ArrowUpRight, ClipboardCheck, Compass, Rocket, Landmark, LayoutDashboard, ListOrdered, LogIn, LogOut, ShieldCheck, Users, type LucideIcon } from "lucide-react";
-import { q, supabase, useAuth, useQuery, type Role } from "../lib/api";
+import { ArrowUpRight, BadgeCheck, ClipboardCheck, Compass, Rocket, Landmark, LayoutDashboard, ListOrdered, LogIn, LogOut, Scale, ShieldCheck, Users, type LucideIcon } from "lucide-react";
+import { kycCleared, q, supabase, useAuth, useQuery, type Role } from "../lib/api";
 
 export function Logo() {
   return (
@@ -21,6 +21,7 @@ export function RequireRole({ role, children }: { role: Role; children: ReactNod
   if (!ready) return <FullSpinner />;
   if (!user) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname)}`} replace />;
   if (user.role !== role) return <Navigate to={user.role === "admin" ? "/admin" : "/portfolio"} replace />;
+  if (!kycCleared(user)) return <Navigate to="/kyc" replace />;
   return children;
 }
 
@@ -76,7 +77,13 @@ const footLink = "flex items-center gap-2 rounded-full px-3 py-1.5 text-muted-fo
 export function PublicLayout() {
   const { user, logout } = useAuth();
   const items: NavItem[] =
-    user?.role === "investor"
+    user?.role === "investor" && !kycCleared(user)
+      ? [
+          { to: "/kyc", label: user.kyc_status === "pending" ? "KYC pending" : "Complete KYC", icon: BadgeCheck },
+          { to: "/", label: "Funds", icon: Compass, end: true },
+          { to: "/ipos", label: "IPOs", icon: Rocket },
+        ]
+      : user?.role === "investor"
       ? [
           { to: "/portfolio", label: "Dashboard", icon: LayoutDashboard },
           { to: "/", label: "Funds", icon: Compass, end: true },
@@ -121,14 +128,21 @@ export function AdminLayout() {
   const { user, logout } = useAuth();
   const { pathname } = useLocation();
   const { data: stats } = useQuery(`stats:${pathname}`, () => q<{ pending_orders: number }>(supabase.rpc("admin_stats")));
+  const { data: kycPending } = useQuery(`kyc-pending:${pathname}`, async () => {
+    const { count, error } = await supabase.from("kyc_submissions").select("id", { count: "exact", head: true }).eq("status", "pending");
+    if (error) throw new Error(error.message);
+    return count || null;
+  });
   return (
     <Shell
       items={[
         { to: "/admin", label: "Overview", icon: LayoutDashboard, end: true },
         { to: "/admin/orders", label: "Approvals", icon: ClipboardCheck, badge: stats?.pending_orders },
+        { to: "/admin/kyc", label: "KYC", icon: BadgeCheck, badge: kycPending ?? undefined },
         { to: "/admin/funds", label: "Funds", icon: Landmark },
         { to: "/admin/ipos", label: "IPOs", icon: Rocket },
         { to: "/admin/investors", label: "Investors", icon: Users },
+        { to: "/admin/risk-scoring", label: "Risk scoring", icon: Scale },
       ]}
       footer={
         <>

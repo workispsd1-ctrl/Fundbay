@@ -11,7 +11,23 @@ export interface RiskQuestion {
   dimension: "capacity" | "willingness";
   prompt: string;
   help: string;
-  options: { label: string; points: number }[];
+  options: { label: string; points: number; max_profile?: string; flag?: RiskFlag }[];
+  weight: number;
+  active: boolean;
+}
+export type ScoringMethod = "weaker_leads" | "weighted";
+export interface RiskSettings {
+  method: ScoringMethod;
+  capacity_weight: number;
+  nudge: number;
+  updated_at: string;
+}
+/** Weights an assessment was scored with. Null on assessments taken before scoring was configurable. */
+export interface RiskScoring {
+  method: ScoringMethod;
+  capacity_weight: number;
+  nudge: number;
+  questions: Record<string, { dimension: "capacity" | "willingness"; weight: number; points: number; max: number }>;
 }
 export interface RiskFlag {
   code: string;
@@ -26,12 +42,14 @@ export interface RiskAssessment {
   profile: ProfileName;
   capped_by: string | null;
   flags: RiskFlag[];
+  scoring: RiskScoring | null;
+  source: "investor" | "rescore";
   created_at: string;
 }
 export interface RiskReport {
   assessment: RiskAssessment;
   profile: { name: ProfileName; ord: number; summary: string; max_risk: string; max_rank: number; allocation: Record<Bucket, number> };
-  history: { id: number; profile: ProfileName; score: number; created_at: string }[];
+  history: { id: number; profile: ProfileName; score: number; source: "investor" | "rescore"; created_at: string }[];
   holdings: { fund_id: number; name: string; bucket: Bucket; risk: string; value: number; above_profile: boolean }[];
   portfolio_risk: string | null;
   recommendations: {
@@ -59,6 +77,57 @@ export const PROFILE_TONE: Record<ProfileName, string> = {
 export const RISK_ORDER = ["Low", "Low to Moderate", "Moderate", "Moderately High", "High", "Very High"];
 export const riskRank = (risk: string) => RISK_ORDER.indexOf(risk) + 1;
 
+/** One line on how capacity and willingness were combined into the overall score. */
+export function combineRule(s: Pick<RiskScoring, "method" | "capacity_weight" | "nudge"> | null): string {
+  const m = s ?? { method: "weaker_leads", capacity_weight: 50, nudge: 25 };
+  return m.method === "weighted"
+    ? `Weighted ${m.capacity_weight}% on your finances and ${100 - m.capacity_weight}% on your attitude to risk.`
+    : m.nudge
+      ? `The lower of the two leads; the higher one adds ${m.nudge}% of the gap.`
+      : "The lower of the two sets the score.";
+}
+
+/** The AI-written summary is switched off for now: the page shows the rules-based summary built from the answers. */
+export const SHOW_AI_SUMMARY = false;
+
+export interface AnswerRow {
+  id: string;
+  prompt: string;
+  dimension: "capacity" | "willingness";
+  answer: string;
+  points: number;
+  max: number;
+  weight: number;
+  /** Points lost on this question as a share of its factor's total, 0..1. Higher = held the profile back more. */
+  drag: number;
+}
+
+/** Each answered question with the points, top points and weight the assessment was scored with. */
+export function answerBreakdown(a: RiskAssessment, questions: RiskQuestion[]): AnswerRow[] {
+  const rows = questions
+    .filter((qn) => a.answers[qn.id] != null && qn.options[a.answers[qn.id]])
+    .map((qn) => {
+      const used = a.scoring?.questions[qn.id];
+      const opt = qn.options[a.answers[qn.id]];
+      return {
+        id: qn.id,
+        prompt: qn.prompt,
+        dimension: used?.dimension ?? qn.dimension,
+        answer: opt.label,
+        points: used?.points ?? opt.points,
+        max: used?.max ?? Math.max(...qn.options.map((o) => o.points)),
+        weight: used?.weight ?? 1,
+        drag: 0,
+      };
+    });
+  for (const dim of ["capacity", "willingness"] as const) {
+    const inDim = rows.filter((r) => r.dimension === dim);
+    const total = inDim.reduce((t, r) => t + r.weight * r.max, 0);
+    for (const r of inDim) r.drag = total ? (r.weight * (r.max - r.points)) / total : 0;
+  }
+  return rows;
+}
+
 export const loadRiskReport = () => q<RiskReport | null>(supabase.rpc("my_risk_profile"));
 
 /** Current allocation by bucket, in % of portfolio value. */
@@ -71,13 +140,16 @@ export function currentAllocation(report: RiskReport): Record<Bucket, number> | 
 }
 
 /** Plain-language summary built from the rules alone. Shown when the AI summary is unavailable. */
-export function rulesSummary(r: RiskReport): string {
+export function rulesSummary(r: RiskReport, questions: RiskQuestion[] = []): string {
   const a = r.assessment;
   const p = r.profile;
+  const weighted = a.scoring?.method === "weighted";
   const driver =
     a.capped_by === "horizon"
       ? "Because you need this money soon, your profile is capped regardless of your other answers."
-      : a.willingness - a.capacity >= 25
+      : weighted
+        ? `Your score weighs your finances (${a.capacity} of 100) and your comfort with risk (${a.willingness} of 100). ${combineRule(a.scoring)}`
+        : a.willingness - a.capacity >= 25
         ? "You are comfortable with more risk than your finances can absorb, so the profile follows your financial capacity."
         : a.capacity - a.willingness >= 25
           ? "Your finances could carry more risk, but the profile respects how much ups and downs you are comfortable with."
@@ -94,7 +166,13 @@ export function rulesSummary(r: RiskReport): string {
         : "Your current holdings are close to the suggested mix for your profile.";
   const pick = r.recommendations[0];
   const next = pick ? ` A suitable fund to look at is ${pick.name} (${pick.category}, ${pick.risk.toLowerCase()} risk).` : "";
-  return `Your profile is ${p.name} (score ${a.score} of 100). ${p.summary} ${driver}\n\n${portfolio}${next}\n\nThis is general guidance based on your answers, not personal financial advice.`;
+  const held = answerBreakdown(a, questions)
+    .filter((x) => x.drag >= 0.08)
+    .sort((x, y) => y.drag - x.drag)
+    .slice(0, 2)
+    .map((x) => `"${x.answer}" (${x.prompt.replace(/\?$/, "").toLowerCase()})`);
+  const answers = held.length ? ` The answers that kept your score down most were ${held.join(" and ")}.` : "";
+  return `Your profile is ${p.name} (score ${a.score} of 100). ${p.summary} ${driver}${answers}\n\n${portfolio}${next}\n\nThis is general guidance based on your answers, not personal financial advice.`;
 }
 
 /** AI-written explanation from the server. Resolves to null when AI is not configured or fails. */
