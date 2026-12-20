@@ -201,3 +201,12 @@ h1 {
   font-weight: 600;
   letter-spacing: -0.025em;
 }
+
+/* Header nav: when the links overflow, show a thin scroll indicator in its own space below them (pb on the nav), not over them. */
+.nav-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--color-muted-foreground) 35%, transparent) transparent;
+}
+.nav-scroll::-webkit-scrollbar { height: 4px; }
+.nav-scroll::-webkit-scrollbar-track { background: transparent; }
+.nav-scroll::-webkit-scrollbar-thumb { border-radius: 9999px; background: color-mix(in oklab, var(--color-muted-foreground) 35%, transparent); }

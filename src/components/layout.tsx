@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router";
 import { buttonVariants, cn, Spinner } from "@wealthfolio/ui";
 import { ArrowUpRight, BadgeCheck, ClipboardCheck, Compass, Rocket, Landmark, LayoutDashboard, ListOrdered, LogIn, LogOut, Scale, ShieldCheck, Users, type LucideIcon } from "lucide-react";
@@ -40,12 +40,21 @@ interface NavItem {
 }
 
 function Shell({ items, footer, children }: { items: NavItem[]; footer: ReactNode; children: ReactNode }) {
+  const navRef = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  // The nav scrolls sideways when the links don't fit; keep the current page's link in view.
+  useEffect(() => {
+    navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [pathname]);
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-30 border-b border-border/60 bg-background/80 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 md:h-16 md:flex-nowrap md:gap-6 md:px-8 md:py-0">
           <Logo />
-          <nav className="order-last -mx-1 flex w-full min-w-0 items-center gap-1 overflow-x-auto md:order-none md:mx-0 md:w-auto">
+          <nav
+            ref={navRef}
+            className="order-last -mx-1 flex w-full min-w-0 items-center gap-1 nav-scroll overflow-x-auto px-1 pt-1 pb-2.5 md:order-none md:mt-1.5 md:mx-0 md:w-auto md:flex-1"
+          >
             {items.map((i) => (
               <NavLink
                 key={i.to}
@@ -58,7 +67,7 @@ function Shell({ items, footer, children }: { items: NavItem[]; footer: ReactNod
                   )
                 }
               >
-                <i.icon className="hidden size-4 sm:block" strokeWidth={1.9} />
+                <i.icon className="hidden size-4 lg:block" strokeWidth={1.9} />
                 {i.label}
                 {!!i.badge && <span className="tnum rounded-full bg-warning px-1.5 text-2xs font-semibold text-white">{i.badge}</span>}
               </NavLink>
